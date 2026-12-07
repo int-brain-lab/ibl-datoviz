@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from ibl_datoviz import AtlasMesh, AtlasViewer
-from ibl_datoviz.components import InsertionCollectionVisual
+from ibl_datoviz.components import InsertionCollectionVisual, InsertionTrajectory
 from tests.test_atlas import FIXTURE, FakeDatoviz
 
 
@@ -81,12 +81,11 @@ def test_native_paths_render_independently_replace_remove_and_leave_scene_alive(
     )
     baseline = context.capture()
     paths.set_insertion('left', left, color=(230, 30, 25), width_px=9)
-    left_visual = paths._insertions['left'].visual
     paths.set_insertion(17, right, color=(20, 60, 230), width_px=9)
-    right_visual = paths._insertions[17].visual
+    batch = paths._native_visuals()
     both = context.capture()
     assert paths.ids == ('left', 17)
-    assert left_visual != right_visual
+    assert len(batch) == 1  # Independent trajectories share one native path visual.
     assert np.count_nonzero(colored_path(both, (230, 30, 25))) > 20
     assert np.count_nonzero(colored_path(both, (20, 60, 230))) > 20
 
@@ -99,14 +98,14 @@ def test_native_paths_render_independently_replace_remove_and_leave_scene_alive(
     )
     assert np.count_nonzero(colored_path(recolored_left, (20, 190, 40))) > 20
 
-    # A different vertex count and geometry replace the second native path in place.
+    # A different vertex count and geometry replace the second trajectory in place.
     moved_right = np.array(
         [[0.12, 0.65, 0], [0.4, 0.72, 0], [0.65, 0.64, 0], [0.88, 0.70, 0]],
         dtype=np.float32,
     )
     paths.set_insertion(17, moved_right, color=(220, 140, 15), width_px=7)
     replaced = context.capture()
-    assert paths._insertions[17].visual == right_visual
+    assert paths._native_visuals() == batch
     assert np.count_nonzero(colored_path(replaced, (20, 60, 230))) == 0
     assert np.count_nonzero(colored_path(replaced, (220, 140, 15))) > 20
     assert np.count_nonzero(colored_path(replaced, (20, 190, 40))) > 20
@@ -131,6 +130,166 @@ def test_native_paths_render_independently_replace_remove_and_leave_scene_alive(
     survivor.set_insertion('scene-still-live', right, color=(20, 60, 230), width_px=8)
     assert np.count_nonzero(colored_path(context.capture(), (20, 60, 230))) > 20
     survivor.close()
+
+
+def test_native_thousand_trajectories_render_in_one_visual_without_joins(native_scene):
+    """More trajectories than the scene's visual budget, drawn as disconnected subpaths."""
+    context = native_scene
+    paths = InsertionCollectionVisual(context.dvz, context.scene, context.panel)
+    context.components.append(paths)
+    baseline = context.capture()
+    grid = np.stack(np.meshgrid(np.linspace(-0.9, -0.2, 40), np.linspace(-0.9, -0.3, 25)), -1)
+    trajectories = {
+        index + 1: InsertionTrajectory.from_arrays(
+            [[x, y, 0], [x + 0.01, y, 0]], color=(90, 90, 90), width_px=1
+        )
+        for index, (x, y) in enumerate(grid.reshape(-1, 2)[:998])
+    }
+    # Consecutive subpaths: any join would cross the empty middle of the panel.
+    trajectories['red'] = InsertionTrajectory.from_arrays(
+        [[-0.8, 0.6, 0], [-0.4, 0.6, 0]], color=(230, 30, 25), width_px=9
+    )
+    trajectories['blue'] = InsertionTrajectory.from_arrays(
+        [[0.4, 0.6, 0], [0.8, 0.6, 0]], color=(20, 60, 230), width_px=9
+    )
+    paths.set_insertions(trajectories)
+    assert len(paths.ids) == 1000 and paths.visual_count == 1
+    pixels = context.capture()
+    assert np.count_nonzero(colored_path(pixels, (230, 30, 25))) > 100
+    assert np.count_nonzero(colored_path(pixels, (20, 60, 230))) > 100
+    # Gap between red's end (x=60 px) and blue's start (x=140 px) on their row (y=32 px).
+    np.testing.assert_array_equal(pixels[24:41, 75:126], baseline[24:41, 75:126])
+    assert np.any(pixels[80:160, 0:100] != baseline[80:160, 0:100])
+
+    paths.set_styles(colors={'red': (20, 190, 40)}, widths={'blue': 5})
+    paths.set_visibility({'blue': False, 1: False})
+    styled = context.capture()
+    assert np.count_nonzero(colored_path(styled, (230, 30, 25))) == 0
+    assert np.count_nonzero(colored_path(styled, (20, 190, 40))) > 100
+    assert np.count_nonzero(colored_path(styled, (20, 60, 230))) == 0
+    paths.set_visible('blue', True)
+    narrowed = np.count_nonzero(colored_path(context.capture(), (20, 60, 230)))
+    assert 0 < narrowed < np.count_nonzero(colored_path(pixels, (20, 60, 230)))
+    for key in list(trajectories)[:500]:
+        paths.remove(key)
+    assert len(paths.ids) == 500 and paths.visual_count == 1
+    paths.clear()
+    assert paths.visual_count == 0
+    np.testing.assert_array_equal(context.capture(), baseline)
+    paths.set_insertions(trajectories)
+    assert paths.visual_count == 1
+    np.testing.assert_array_equal(context.capture(), pixels)
+
+
+class CountingDatoviz:
+    """Forward to the native module while counting lifetime path allocations."""
+
+    def __init__(self, dvz):
+        self._dvz = dvz
+        self.path_allocations = 0
+
+    def __getattr__(self, name):
+        return getattr(self._dvz, name)
+
+    def dvz_path(self, *args):
+        self.path_allocations += 1
+        return self._dvz.dvz_path(*args)
+
+
+def grid_trajectories(x_min, x_max, color):
+    grid = np.stack(np.meshgrid(np.linspace(x_min, x_max, 40), np.linspace(-0.9, 0.9, 25)), -1)
+    return {
+        index + 1: InsertionTrajectory.from_arrays(
+            [[x, y, 0], [x + 0.012, y + 0.01, 0]], color=color, width_px=2
+        )
+        for index, (x, y) in enumerate(grid.reshape(-1, 2))
+    }
+
+
+@pytest.mark.parametrize('gaps', [(10, 14), (3, 0)])
+def test_native_batched_endpoint_gaps_match_independent_paths_and_reset(native_scene, gaps):
+    """Packing must preserve each trajectory's endpoint disks, including after reuse."""
+    context = native_scene
+    if not hasattr(context.dvz, 'dvz_path_set_endpoint_gaps'):
+        pytest.skip('configured native baseline has no endpoint-gap API')
+    trajectories = {
+        'upper': InsertionTrajectory.from_arrays(
+            [[-0.7, 0.4, 0], [0.7, 0.4, 0]], color=(230, 30, 25), width_px=9
+        ),
+        17: InsertionTrajectory.from_arrays(
+            [[-0.6, -0.4, 0], [0.6, -0.4, 0]], color=(20, 60, 230), width_px=7
+        ),
+    }
+    references = []
+    for key, trajectory in trajectories.items():
+        reference = InsertionCollectionVisual(context.dvz, context.scene, context.panel)
+        context.components.append(reference)
+        reference.set_insertions({key: trajectory}, endpoint_gaps_px=gaps)
+        references.append((reference, key))
+    expected = context.capture()
+    for reference, key in references:
+        reference.set_visible(key, False)
+    batch = InsertionCollectionVisual(context.dvz, context.scene, context.panel)
+    context.components.append(batch)
+    batch.set_insertions(trajectories, endpoint_gaps_px=gaps)
+    np.testing.assert_array_equal(context.capture(), expected)
+    assert batch.visual_count == batch.owned_visual_count == 1
+
+    # Resetting gaps reuses the same visual and restores the full endpoints.
+    batch.set_visibility(dict.fromkeys(trajectories, False))
+    for reference, key in references:
+        reference.set_endpoint_gaps_px(key, 0, 0)
+        reference.set_visible(key, True)
+    full_endpoints = context.capture()
+    assert np.count_nonzero(expected != full_endpoints) > 20
+    for reference, key in references:
+        reference.set_visible(key, False)
+    batch.set_endpoint_gaps(dict.fromkeys(trajectories, (0, 0)))
+    batch.set_visibility(dict.fromkeys(trajectories, True))
+    np.testing.assert_array_equal(context.capture(), full_endpoints)
+    assert batch.owned_visual_count == 1
+
+
+def test_native_600_clear_cycles_of_1000_trajectories_reuse_one_scene_visual(native_scene):
+    """Scenes never reclaim destroyed visual slots; clearing must not allocate per cycle."""
+    context = native_scene
+    native = CountingDatoviz(context.dvz)
+    paths = InsertionCollectionVisual(native, context.scene, context.panel)
+    context.components.append(paths)
+    baseline = context.capture()
+    sets = (
+        grid_trajectories(-0.95, -0.1, (230, 30, 25)),
+        grid_trajectories(0.1, 0.95, (20, 60, 230)),
+    )
+    references = []
+    for trajectories in sets:
+        paths.set_insertions(trajectories)
+        references.append(context.capture())
+        paths.clear()
+    changed = [np.any(ref[..., :3] != baseline[..., :3], axis=2) for ref in references]
+    # Each set draws only on its own half of the panel.
+    assert changed[0][:, :100].sum() > 1000 and not changed[0][:, 100:].any()
+    assert changed[1][:, 100:].sum() > 1000 and not changed[1][:, :100].any()
+    for cycle in range(600):
+        paths.set_insertions(sets[cycle % 2])
+        assert len(paths.ids) == 1000 and paths.visual_count == 1
+        # Alternating sets expose stale geometry from the reused visual.
+        np.testing.assert_array_equal(context.capture(), references[cycle % 2])
+        paths.clear()
+        np.testing.assert_array_equal(context.capture(), baseline)
+    assert native.path_allocations == 1 and paths.owned_visual_count == 1
+
+    single = InsertionTrajectory.from_arrays(
+        [[-0.5, 0, 0], [0.5, 0, 0]], color=(20, 190, 40), width_px=9
+    )
+    for _cycle in range(300):
+        paths.set_insertions({'last': single})
+        assert np.count_nonzero(colored_path(context.capture(), (20, 190, 40))) > 100
+        assert paths.remove('last')
+        np.testing.assert_array_equal(context.capture(), baseline)
+    assert native.path_allocations == 1
+    paths.close()
+    np.testing.assert_array_equal(context.capture(), baseline)
 
 
 @pytest.mark.parametrize(('angle', 'width_px'), [(0.0, 7.0), (0.9, 3.0)])
@@ -196,9 +355,9 @@ def test_atlas_viewer_insertion_wrappers_keep_ids_separate_from_probe():
     assert viewer._insertion_collection().ids == ('probe-A', 22)
     viewer._insertion_collection().remove(22)
     assert viewer._insertion_collection().ids == ('probe-A',)
-    insertion_visual = viewer._insertions._insertions['probe-A'].visual
+    (insertion_visual,) = viewer._insertions._native_visuals()
     viewer.close()
-    assert len(fake.destroyed_visuals) == 2  # Removed path plus viewer-owned survivor.
+    assert len(fake.destroyed_visuals) == 1  # One batched path, released before the scene.
     assert fake.destroyed_visuals[-1] is insertion_visual
     assert ('destroy_scene',) in fake.calls
     assert fake.calls.index(('visual_destroy', 'path')) < fake.calls.index(('destroy_scene',))

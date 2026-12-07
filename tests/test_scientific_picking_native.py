@@ -154,7 +154,7 @@ def test_native_unsupported_coverage_is_blocked_before_query(host, glyph):
     else:
         component = InsertionCollectionVisual(owner.dvz, owner.scene, owner.panel)
         component.set_insertion(1, [[-0.5, 0, -0.2], [0.5, 0, -0.2]])
-        visual = component._insertions[1].visual
+        (visual,) = component._native_visuals()
     context.components.append(component)
     owner.layers.append(
         SimpleNamespace(

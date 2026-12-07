@@ -11,7 +11,7 @@ from uuid import uuid4
 import numpy as np
 
 from .component import ComponentVisual, owned, rgba_array
-from .insertions import InsertionCollectionVisual, _endpoint_gaps
+from .insertions import InsertionCollectionVisual, InsertionTrajectory, _endpoint_gaps
 from .payloads import Paths, Points, Recording
 from .points import PointCollection, PointCollectionVisual
 
@@ -64,18 +64,22 @@ class UnavailableLayerError(LookupError):
 
 @dataclass(frozen=True)
 class _VisibilityUpdate:
-    """One retained component visibility write with its prior applied value."""
+    """One retained component visibility write with its prior applied value.
+
+    Path collections take one identity-to-visibility mapping per write, so a
+    whole layer updates its batched native paths in one transaction.
+    """
 
     component: object
-    previous: bool
-    visible: bool
-    path_id: int | None = None
+    previous: object
+    visible: object
+    paths: bool = False
 
     def apply(self, visible):
-        if self.path_id is None:
-            self.component.set_visible(visible)
+        if self.paths:
+            self.component.set_visibility(visible)
         else:
-            self.component.set_visible(self.path_id, visible)
+            self.component.set_visible(visible)
 
 
 @dataclass
@@ -349,9 +353,8 @@ class LayerHandle:
         except ValueError as error:
             raise KeyError(original_id) from error
 
-    def _build(self, *, colors=None, size=None, selected=None, visible=None, endpoint_gaps=None):
+    def _build(self, *, colors=None, size=None, selected=None, visible=None):
         viewer = self._registry.viewer
-        gaps = self._endpoint_gaps_px if endpoint_gaps is None else endpoint_gaps
         colors = self._colors if colors is None else colors
         selected = self._selected if selected is None else selected
         colors = np.array(colors, copy=True)
@@ -369,18 +372,24 @@ class LayerHandle:
                     viewer.panel,
                     transform=viewer.mesh_data.normalize_points,
                 )
-                for index, positioned in enumerate(self.payload.positioned):
-                    if positioned:
-                        # Internal positive integer renderer keys never replace scientific IDs.
-                        visual.set_insertion(
+                # Internal positive integer renderer keys never replace scientific IDs.
+                # Missing rows stay in the payload and refs but draw nothing.
+                visual.set_insertions(
+                    (
+                        (
                             index + 1,
-                            self.payload.positions_um[index],
-                            color=colors[index],
-                            width_px=size,
+                            InsertionTrajectory.from_arrays(
+                                self.payload.positions_um[index],
+                                color=colors[index],
+                                width_px=size,
+                            ),
                         )
-                        if any(gaps):
-                            visual.set_endpoint_gaps_px(index + 1, *gaps)
-                        visual.set_visible(index + 1, visible)
+                        for index, positioned in enumerate(self.payload.positioned)
+                        if positioned
+                    ),
+                    visible=visible,
+                    endpoint_gaps_px=self._endpoint_gaps_px,
+                )
             else:
                 rows = self.payload.positioned
                 positions = self.payload.positions_um[rows]
@@ -411,20 +420,16 @@ class LayerHandle:
             picking.unregister(component)
         component.close()
 
-    def _replace(self, **kwargs):
-        candidate = self._build(**kwargs)
-        previous, self._visual = self._visual, candidate
-        self._dispose(previous)
-
     def _mutate(self):
         self._registry._check()
         self._require_open()
 
     def _visibility_updates(self, visible):
         if self._glyph == 'path':
-            return tuple(
-                _VisibilityUpdate(self._visual, item.visible, visible, path_id)
-                for path_id, item in self._visual._insertions.items()
+            component = self._visual
+            previous = {key: component.is_visible(key) for key in component.ids}
+            return (
+                _VisibilityUpdate(component, previous, dict.fromkeys(previous, visible), True),
             )
         return (_VisibilityUpdate(self._visual, self._visual._visible, visible),)
 
@@ -448,29 +453,16 @@ class LayerHandle:
             raise
 
     def _update_path_attributes(self, *, colors=None, size=None):
-        """Keep path handles and compensate every attempted per-path setter."""
-        updates = []
-        for row, (key, item) in enumerate(self._visual._insertions.items()):
-            if colors is not None and not np.array_equal(colors[row], item.data.color):
-                updates.append((key, self._visual.set_color, item.data.color, colors[row]))
-            if size is not None and size != item.data.width_px:
-                updates.append((key, self._visual.set_width, item.data.width_px, size))
-        attempted = []
+        """Keep batched path handles; the collection restores its upload on failure."""
+        component = self._visual
+        keys = component.ids
         try:
-            for key, setter, previous, value in updates:
-                attempted.append((key, setter, previous))
-                setter(key, value)
+            component.set_styles(
+                colors=None if colors is None else zip(keys, colors, strict=True),
+                widths=None if size is None else dict.fromkeys(keys, size),
+            )
         except Exception as error:
-            failures = []
-            for key, setter, previous in reversed(attempted):
-                if key not in self._visual._insertions:
-                    failures.append(RuntimeError('path visual was removed during local rollback'))
-                    continue
-                try:
-                    setter(key, previous)
-                except Exception as recovery_error:
-                    failures.append(recovery_error)
-            if failures:
+            if component._closed:
                 close = getattr(self._registry.viewer, 'close', self._registry.close)
                 close()
                 raise RuntimeError('path attributes rollback failed; owner closed') from error
@@ -636,7 +628,16 @@ class LayerHandle:
         gaps = _endpoint_gaps(start, end)
         if any(gaps) and not hasattr(self._registry.viewer.dvz, 'dvz_path_set_endpoint_gaps'):
             raise RuntimeError('endpoint gaps require a compatible native Datoviz build')
-        self._replace(endpoint_gaps=gaps)
+        # Update in place: scenes never reclaim destroyed visual slots.
+        component = self._visual
+        try:
+            component.set_endpoint_gaps(dict.fromkeys(component.ids, gaps))
+        except Exception as error:
+            if component._closed:
+                close = getattr(self._registry.viewer, 'close', self._registry.close)
+                close()
+                raise RuntimeError('path endpoint gaps rollback failed; owner closed') from error
+            raise
         self._endpoint_gaps_px = gaps
 
     def _close(self):

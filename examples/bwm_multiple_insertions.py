@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from ibl_datoviz import AtlasViewer
+from ibl_datoviz.components import InsertionTrajectory
 
 DEFAULT_PATHS = Path(__file__).resolve().parents[1] / 'build' / 'w39-insertions' / 'insertions.npz'
 DEFAULT_PROVENANCE = DEFAULT_PATHS.with_suffix('.json')
@@ -128,15 +129,18 @@ def main() -> int:
         ui_scale=args.ui_scale,
         enable_interaction=True,
     ) as viewer:
-        for index, (insertion_id, points) in enumerate(paths):
-            viewer._insertion_collection().set_insertion(
-                insertion_id,
-                points,
-                color=COLORS[index % len(COLORS)],
-                width_px=widths[insertion_id],
-            )
-            if insertion_id in args.hide_insertion:
-                viewer._insertion_collection().set_visible(insertion_id, False)
+        insertions = viewer._insertion_collection()
+        # One bulk upload; all trajectories share one batched native path visual.
+        insertions.set_insertions(
+            {
+                insertion_id: InsertionTrajectory.from_arrays(
+                    points, color=COLORS[index % len(COLORS)], width_px=widths[insertion_id]
+                )
+                for index, (insertion_id, points) in enumerate(paths)
+            }
+        )
+        if args.hide_insertion:
+            insertions.set_visibility(dict.fromkeys(args.hide_insertion, False))
         if args.offscreen:
             rgba = viewer.render_offscreen(args.offscreen)
             print(f'wrote {args.offscreen} ({rgba.shape[1]}x{rgba.shape[0]})')

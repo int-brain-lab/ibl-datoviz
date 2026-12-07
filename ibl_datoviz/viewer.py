@@ -375,7 +375,7 @@ class AtlasViewer:
         if self.probe is not None or self.probe_sites is not None:
             reasons.append('legacy probe visuals have no exact observation query contract')
         if self._insertions is not None and any(
-            item.visible for item in self._insertions._insertions.values()
+            self._insertions.is_visible(key) for key in self._insertions.ids
         ):
             reasons.append('legacy insertion paths cannot compose frontmost queries')
         if (

@@ -173,7 +173,7 @@ def test_partial_path_failure_restores_previous_point_write_and_both_handles(reg
     assert not point._selected and not route._selected
     np.testing.assert_array_equal(native.visuals[old_point.visual]['color'], prior_point)
     np.testing.assert_array_equal(
-        native.visuals[old_route._insertions[1].visual]['color'], [prior_path] * 2
+        native.visuals[old_route._native_visuals()[0]]['color'], [prior_path] * 2
     )
     assert len(native.visuals) == 2
 
@@ -203,7 +203,7 @@ def test_later_point_failure_restores_already_updated_path(registry):
     assert not route._selected and not point._selected
     np.testing.assert_array_equal(old_route.get_data(1).color, old_colors)
     np.testing.assert_array_equal(
-        native.visuals[old_route._insertions[1].visual]['color'], [old_colors] * 2
+        native.visuals[old_route._native_visuals()[0]]['color'], [old_colors] * 2
     )
     np.testing.assert_array_equal(
         native.visuals[old_point.visual]['color'], displayed_colors(point)

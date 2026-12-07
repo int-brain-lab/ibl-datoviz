@@ -451,6 +451,10 @@ class FakeDatoviz:
     def dvz_path_set_join(self, *_args):
         return 0
 
+    def dvz_path_set_subpaths(self, visual, count, lengths):
+        self.calls.append(('subpaths', visual.name, tuple(int(n) for n in lengths)))
+        return 0
+
     def dvz_arcball_set(self, _arcball, angles):
         self.calls.append(('arcball_set', tuple(float(value) for value in angles)))
         return 0

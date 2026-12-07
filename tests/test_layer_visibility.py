@@ -41,6 +41,12 @@ class VisibilityNative(Native):
     def dvz_path_set_join(self, *_args):
         return 0
 
+    def dvz_path_set_subpaths(self, visual, count, lengths):
+        lengths = np.array(lengths, dtype=np.uint32, copy=True)
+        assert len(lengths) == count
+        self.visuals[visual]['subpaths'] = lengths
+        return self.status('subpaths')
+
 
 @pytest.fixture
 def registry():
@@ -79,7 +85,7 @@ def attach(registry, glyph):
 def handles(layer):
     component = layer._visual
     if layer._glyph == 'path':
-        return tuple(item.visual for item in component._insertions.values())
+        return component._native_visuals()
     return (component.visual,) if component.visual else ()
 
 
@@ -119,12 +125,14 @@ def test_partial_native_visibility_failure_restores_failing_visual(registry, gly
     layers, native, _transforms, _guards = registry
     layer = attach(layers, glyph)
     component, visual_ids = layer._visual, handles(layer)
-    native.arm(2 if glyph == 'path' else 1)
+    if glyph == 'path':
+        assert len(visual_ids) == 1  # Both trajectories share one batched native path.
+    native.arm(1)
     with pytest.raises(RuntimeError, match='visibility'):
         layer.set_visible(False)
     assert layer.visible and layer._visual is component and handles(layer) == visual_ids
     assert all(native.visuals[visual]['visible'] for visual in visual_ids)
-    assert len(native.visibility_writes) == (4 if glyph == 'path' else 2)
+    assert len(native.visibility_writes) == 2
     assert not layers.viewer.closed
 
 

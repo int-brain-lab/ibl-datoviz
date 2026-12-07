@@ -26,19 +26,26 @@ class FakeVisual:
         self.closed = False
         self._closed = False
         self._visible = state['visible']
-        self._insertions = {
-            index + 1: SimpleNamespace(
-                visible=self._visible,
-                data=SimpleNamespace(color=color, width_px=state['size']),
-            )
+        self._paths = {
+            index + 1: SimpleNamespace(visible=self._visible, color=color, width_px=state['size'])
             for index, color in enumerate(state['colors'])
         }
 
-    def set_visible(self, *args):
-        self._visible = bool(args[-1])
+    @property
+    def ids(self):
+        return tuple(self._paths)
+
+    def is_visible(self, key):
+        return self._paths[key].visible
+
+    def set_visible(self, visible):
+        self._visible = bool(visible)
         self.state['visible'] = self._visible
-        for item in self._insertions.values():
-            item.visible = self._visible
+
+    def set_visibility(self, visibility):
+        for key, visible in dict(visibility).items():
+            self._paths[key].visible = bool(visible)
+        self.state['visible'] = all(item.visible for item in self._paths.values())
 
     def close(self):
         self.closed = True
@@ -52,11 +59,17 @@ class FakeVisual:
 
     update_radius = update_sizes
 
-    def set_color(self, key, color):
-        self._insertions[key].data.color = color
+    def set_endpoint_gaps(self, gaps_by_id):
+        if self.state.get('gap_failure'):
+            raise RuntimeError(self.state['gap_failure'])
+        for key, gaps in dict(gaps_by_id).items():
+            self._paths[key].gaps = gaps
 
-    def set_width(self, key, width):
-        self._insertions[key].data.width_px = width
+    def set_styles(self, *, colors=None, widths=None):
+        for key, color in dict(colors or {}).items():
+            self._paths[key].color = color
+        for key, width in dict(widths or {}).items():
+            self._paths[key].width_px = width
 
 
 @pytest.fixture
@@ -291,7 +304,7 @@ def test_native_point_sphere_path_scalar_and_zero_positioned(native_registry):
     assert render() == 0
 
 
-def test_endpoint_gap_style_survives_layer_rebuilds_and_rejects_unsupported_runtime(
+def test_endpoint_gap_style_updates_in_place_and_rejects_unsupported_runtime(
     registry, monkeypatch
 ):
     route = registry.add_paths(Paths(('route',), ([[0, 0, 0], [1, 2, 3]],), FRAME, {}))
@@ -302,34 +315,28 @@ def test_endpoint_gap_style_survives_layer_rebuilds_and_rejects_unsupported_runt
     assert route._visual is initial and not initial.closed
     assert route.endpoint_gaps_px == (0, 0)
     registry.viewer.dvz.dvz_path_set_endpoint_gaps = lambda *_: 0
-    real_build = LayerHandle._build
-    gaps = []
-
-    def build(layer, **kwargs):
-        gaps.append(kwargs.get('endpoint_gaps', layer.endpoint_gaps_px))
-        return real_build(layer, **kwargs)
-
-    monkeypatch.setattr(LayerHandle, '_build', build)
+    builds = []
+    monkeypatch.setattr(LayerHandle, '_build', lambda *_a, **_k: builds.append(True))
     route.set_endpoint_gaps_px(4, 6)
     route.set_width_px(9)
     route.set_color('#ff0000')
     route.set_visible(False)
     registry.update_selection([route.observation('route')])
-    assert gaps == [(4, 6)]
-    assert route.endpoint_gaps_px == (4, 6)
+    # No rebuild: a replacement component would consume new native visual slots.
+    assert not builds and route._visual is initial and not initial.closed
+    assert initial._paths[1].gaps == (4, 6) and route.endpoint_gaps_px == (4, 6)
     with pytest.raises(ValueError, match='endpoint gaps'):
         route.set_endpoint_gaps_px(-1, 3)
     with pytest.raises(ValueError, match='unsupported'):
         registry.add_points(points()).set_endpoint_gaps_px(4, 4)
-    prior = route._visual
-    monkeypatch.setattr(route, '_build', lambda **_: (_ for _ in ()).throw(RuntimeError('upload')))
+    initial.state['gap_failure'] = 'upload'
     with pytest.raises(RuntimeError, match='upload'):
         route.set_endpoint_gaps_px(1, 2)
-    assert route._visual is prior and not prior.closed
+    assert route._visual is initial and not initial.closed
     assert route.endpoint_gaps_px == (4, 6)
 
 
-def test_native_endpoint_gap_candidate_style_rebuilds_and_baseline_rejection(native_registry):
+def test_native_endpoint_gap_candidate_updates_in_place_and_baseline_rejection(native_registry):
     registry, render = native_registry
     route = registry.add_paths(Paths(('route',), ([[0, 0, 0], [1, 2, 3]],), FRAME, {}))
     old = route._visual
@@ -341,16 +348,44 @@ def test_native_endpoint_gap_candidate_style_rebuilds_and_baseline_rejection(nat
         assert route.endpoint_gaps_px == (0, 0)
         return
     route.set_endpoint_gaps_px(4, 6)
-    assert old._closed
+    assert route._visual is old and old.owned_visual_count == 1
     route.set_width_px(5)
     route.set_color('#ff0000')
     route.set_visible(False)
     registry.update_selection([route.observation('route')])
     route.set_visible(True)
     assert route.endpoint_gaps_px == (4, 6)
-    assert route._visual._insertions[1].endpoint_gaps_px == (4, 6)
+    assert route._visual.get_endpoint_gaps_px(1) == (4, 6)
     np.testing.assert_array_equal(route.payload.positions_um[0], xyz)
     assert render() == 0
     route.set_endpoint_gaps_px(0, 0)
-    assert route._visual._insertions[1].endpoint_gaps_px == (0, 0)
+    assert route._visual.get_endpoint_gaps_px(1) == (0, 0)
+    assert render() == 0
+
+
+def test_native_thousand_path_layers_stay_within_the_scene_visual_budget(native_registry):
+    registry, render = native_registry
+    xyz = [
+        np.array([[i % 40, i // 40, 0], [i % 40 + 0.5, i // 40, 1]], float) for i in range(1000)
+    ]
+    xyz[7] = np.full((2, 3), np.nan)
+    ids = tuple(f'insertion-{i}' for i in range(1000))
+    # 2 x 999 drawable trajectories exceed the scene's 256 visuals unless batched.
+    route = registry.add_paths(Paths(ids, tuple(xyz), FRAME, {}))
+    other = registry.add_paths(Paths(ids, tuple(xyz), FRAME, {}))
+    assert route._visual.visual_count == other._visual.visual_count == 1
+    assert len(route.refs) == 1000 and len(route._visual.ids) == 999
+    missing = route.observation('insertion-7')
+    assert missing in route.refs and missing not in route.positioned_refs
+    assert render() == 0
+    route.set_width_px(2)
+    route.set_color('#ff0000')
+    registry.update_selection([route.observation('insertion-3'), missing])
+    route.set_visible(False)
+    route.set_visible(True)
+    np.testing.assert_array_equal(route._visual.get_data(4).color, (255, 70, 180, 255))
+    np.testing.assert_array_equal(route._visual.get_data(1).color, (255, 0, 0, 255))
+    assert render() == 0
+    registry.remove_layer(other)
+    assert route._visual.visual_count == 1
     assert render() == 0
