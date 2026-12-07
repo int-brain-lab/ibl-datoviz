@@ -104,8 +104,8 @@ wheels = [
 
 [[package]]
 name = "datoviz"
-version = "0.4.0rc2"
-source = { git = "https://github.com/datoviz/datoviz.git?rev=73d0f0bcdd595d2f76e2cdffcc2dd89c25a56858#73d0f0bcdd595d2f76e2cdffcc2dd89c25a56858" }
+version = "0.4.0rc4.dev0"
+source = { git = "https://github.com/datoviz/datoviz.git?rev=4ba28d35985cbd5253eaa2a4537a6fd23c92845f#4ba28d35985cbd5253eaa2a4537a6fd23c92845f" }
 dependencies = [
     { name = "numpy" },
     { name = "platformdirs" },
@@ -139,7 +139,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "datoviz", git = "https://github.com/datoviz/datoviz.git?rev=73d0f0bcdd595d2f76e2cdffcc2dd89c25a56858" },
+    { name = "datoviz", git = "https://github.com/datoviz/datoviz.git?rev=4ba28d35985cbd5253eaa2a4537a6fd23c92845f" },
     { name = "ibl-anatomy", git = "https://github.com/int-brain-lab/ibl-anatomy.git?rev=95ae2426965769d2592f239abb251bc621f1cedb" },
     { name = "numpy", specifier = ">=1.24" },
 ]

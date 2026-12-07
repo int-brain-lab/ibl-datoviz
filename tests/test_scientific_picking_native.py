@@ -166,7 +166,7 @@ def test_native_unsupported_coverage_is_blocked_before_query(host, glyph):
     )
     assert owner.picking.request(80, 60) is None
     assert owner.picking.status == 'unavailable'
-    # Demonstrate the pinned native limitation rather than infer it from Python types.
+    # Check native coverage separately from the adapter's fail-closed picking policy.
     assert (
         owner.dvz.dvz_visual_set_query_capabilities(visual, owner.dvz.DVZ_QUERY_CAPABILITY_ITEM)
         == 0
@@ -179,8 +179,16 @@ def test_native_unsupported_coverage_is_blocked_before_query(host, glyph):
     native_result = owner.dvz.DvzQueryResult()
     assert owner.dvz.dvz_scene_poll_query(owner.scene, ctypes.byref(native_result))
     assert native_result.request_id == 999
-    assert native_result.status == owner.dvz.DVZ_QUERY_STATUS_UNSUPPORTED_VISUAL_FAMILY
-    assert not native_result.hit
+    if glyph == 'point':
+        # Native queries do not evaluate stroked point coverage: the frontmost point fails closed.
+        assert native_result.status == owner.dvz.DVZ_QUERY_STATUS_UNSUPPORTED_VISUAL_FAMILY
+        assert not native_result.hit
+    else:
+        # Native path queries evaluate stroke coverage, so the nearer path wins over the sphere.
+        # Native support does not enable the adapter's path picking policy above.
+        assert native_result.status == owner.dvz.DVZ_QUERY_STATUS_HIT
+        assert native_result.hit
+        assert native_result.visual_family == owner.dvz.DVZ_SCENE_VISUAL_FAMILY_PATH
 
 
 def test_native_filled_point_footprint_exact_ids_and_transparent_holes(host):
