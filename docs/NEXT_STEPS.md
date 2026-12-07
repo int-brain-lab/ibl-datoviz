@@ -9,6 +9,14 @@ all their commits are preserved in `feature/datoviz-v04` or its `main` ancestry.
 Branch names in the dated entries below identify historical implementation batches.
 See `AGENTS.md` for the working-branch policy.
 
+## RC4 native baseline adoption — December 7 2026
+
+The approved local adoption changes the Datoviz pin and lockfile from `73d0f0bcdd595d2f76e2cdffcc2dd89c25a56858` to `4ba28d35985cbd5253eaa2a4537a6fd23c92845f` (`0.4.0rc4.dev0`). Anatomy and the remaining locked dependencies stay unchanged. Datoviz's Linux/macOS/Windows Test workflow and required push checks pass at this exact revision. This adopts development source, not a released RC4 artifact.
+
+The native-path regression now expects the nearer stroked path to win the item query. Stroke-styled points still fail closed. The Python adapter continues to reject frontmost path picking; the native capability change does not enable that adapter feature.
+
+Strict doctor and the full suite pass against the matching native build: 1,562 tests passed, with one missing registered-asset skip. The Git-installed Datoviz facade also passes 13 focused native checks without a source override, including batched trajectories and native picking. Both numbered real-data apps pass bounded three-frame startup and offscreen captures on Linux. Ruff, formatting and strict MkDocs pass. Automated checks and offscreen captures do not establish attended interaction quality or physical macOS/Windows acceptance of this package pairing. The native source CI is green; IBL adoption CI remains pending publication. The older dated entries below retain their original pins, library identities and acceptance scope.
+
 ## Batched insertion paths — December 7 2026
 
 `InsertionCollectionVisual` previously created one native path per trajectory.

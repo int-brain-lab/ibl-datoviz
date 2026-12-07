@@ -180,12 +180,7 @@ repository root:
 uv sync --group dev --locked
 ```
 
-The current pinned Datoviz source baseline is
-`73d0f0bcdd595d2f76e2cdffcc2dd89c25a56858`; anatomy is pinned to
-`95ae2426965769d2592f239abb251bc621f1cedb`. The source snapshot includes RC4 scientific
-transparency, alpha-cutoff bindings and controlled native region browsing even though its distribution version is still `0.4.0rc2`. The provisional
-wheel dependency bounds do not establish that index packages support this application.
-Before releasing, verify the selected distributable Datoviz artifact and a deliberately supported anatomy distribution.
+The development snapshot pins Datoviz to `4ba28d35985cbd5253eaa2a4537a6fd23c92845f` (`0.4.0rc4.dev0`) and anatomy to `95ae2426965769d2592f239abb251bc621f1cedb`. This Datoviz revision includes the RC4 scientific 3D work and passed Linux, macOS and Windows source CI. It is not a published RC4 package. The provisional wheel dependency bounds do not establish that index packages support this application; verify distributable artifacts before releasing.
 
 ## Python and native library pairing
 
@@ -202,7 +197,7 @@ anatomy checkout.
 
 Interactive and offscreen rendering also need the matching Datoviz native library and a Vulkan
 runtime. For a local source build, check out the baseline in `~/GIT/Viz/datoviz` and follow its
-[build instructions](https://github.com/datoviz/datoviz/tree/73d0f0bcdd595d2f76e2cdffcc2dd89c25a56858#build-from-source).
+[build instructions](https://github.com/datoviz/datoviz/tree/4ba28d35985cbd5253eaa2a4537a6fd23c92845f#build-from-source).
 Run from this package root, overriding only the Datoviz Python module and selecting the library
 built from that same revision (use `libdatoviz.dylib` on macOS):
 
