@@ -9,6 +9,48 @@ all their commits are preserved in `feature/datoviz-v04` or its `main` ancestry.
 Branch names in the dated entries below identify historical implementation batches.
 See `AGENTS.md` for the working-branch policy.
 
+## Batched insertion paths — December 7 2026
+
+`InsertionCollectionVisual` previously created one native path per trajectory.
+Scenes allow 256 visuals, so a large path layer or multiple-insertion view
+failed at the 257th path (`dvz_path returned no handle` with the locked
+Datoviz `73d0f0bc`).
+
+The collection now draws all trajectories with the same endpoint-gap radii in
+one native path visual, using `dvz_path_set_subpaths` with per-vertex colors
+and widths. Each trajectory is its own subpath, so round caps, round joins and
+endpoint gaps apply per trajectory, and no segment joins two trajectories. Distinct gap radii use separate batches; native regressions compare their endpoint coverage with independently rendered paths, including resetting reused visuals to zero gaps.
+
+Bulk `set_insertions()`, `set_styles()` and `set_visibility()` make one native
+update per batch. Color and width changes upload only that attribute.
+Replacement, removal and visibility changes upload the visible geometry of the
+affected batch again, because native paths have no per-subpath visibility.
+Hiding every path in a batch only hides the visual. Failed updates restore
+every affected batch; a failed restore closes the collection and destroys all
+its visuals once, and layers then close their owner. Layer paths and the W39
+example use the bulk route. Path picking stays explicitly unsupported.
+
+Datoviz scenes never reclaim a destroyed visual's slot: one path created and
+destroyed in a loop fails at cycle 256. The collection therefore destroys no
+visual before `close()`. Removing the last path of a batch, or clearing, hides
+the visual and keeps it as a spare. A new batch reuses a spare first, with its
+gap radii reset through `dvz_path_set_endpoint_gaps` when they differ, and the
+change is undone on failure. Lifetime allocations are bounded by the largest
+number of gap styles in use at once during successful updates; failed setup of a new visual still consumes a native slot. Layer endpoint-gap changes now update the existing collection in place instead of building a replacement.
+
+Validation: 1000 trajectories render natively in one visual with no joins;
+two 999-path layers render and update within the visual budget. In one native
+scene, 600 fill/clear cycles of 1000 trajectories and 300 remove/re-add cycles
+use one allocation, with exact pixel checks after every step. A fake scene with
+a two-slot lifetime budget covers clear, remove/re-add and gap split/merge
+churn, plus failure recovery for reused visuals.
+
+Remaining limit: removing and re-adding whole layers or collections still
+destroys and allocates visuals, for every glyph type. Layer churn past 256
+visuals per scene is outside this change.
+
+Final validation: the configured baseline passes 1,559 tests with four skips (two endpoint-gap cases require a newer engine, image-plane pan is absent, and the 10 µm assets are unavailable). An isolated package export against consolidated RC4 source `47874b2da` passes 1,562 tests with one missing-asset skip, including both endpoint-gap comparisons. That export applies the previously reviewed native-path query expectation correction only to its test copy. The original 1,000-path layer update workload now completes; no GPU throughput claim follows from that CPU-call benchmark. Ruff and strict MkDocs pass, and the independent source audit reports no blocking findings. The immutable pin, configured native baseline and main branch remain unchanged.
+
 ## Measured performance and workflow hardening — November 11 2026
 
 The user authorized autonomous package/native investigation, independent subagents,

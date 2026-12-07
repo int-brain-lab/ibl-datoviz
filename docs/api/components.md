@@ -59,8 +59,8 @@ highlights. Partial native failures restore prior attributes; failed recovery cl
 the owning viewer. Point/sphere selection colors also update retained visuals as one
 transaction across layers; exact IDs, tables and selection notifications commit only
 after every update succeeds. Missing-only selections retain scientific references
-without uploading unchanged colors. Path styling and path selection still stage
-replacement candidates.
+without uploading unchanged colors. Path color, width and selection update the
+layer's batched path visual in place, and so do endpoint-gap changes.
 Dense animation frame rate and GPU upload throughput are not qualified by CPU-call
 benchmarks. The configured Mac native candidate cannot render translucent sphere
 WBOIT: opaque sphere styling and translucent points have rendered equivalence evidence,
@@ -252,7 +252,7 @@ and normal depth tests are preserved; closed paths ignore these radii.
 
 This opt-in style requires a native candidate exposing
 `dvz_path_set_endpoint_gaps`. The supported pinned baseline does not expose it:
-nonzero values raise a clear capability error before replacing the layer.
+nonzero values raise a clear capability error before any change.
 Default `(0, 0)` preserves existing rendering. The style survives layer selection,
 color, width and visibility changes. Radii have no automatic relationship to point
 size or visibility; callers must update or clear them when changing that relationship.
